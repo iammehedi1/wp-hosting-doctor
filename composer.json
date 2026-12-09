@@ -1,0 +1,30 @@
+{
+    "name": "iammehedi1/wp-hosting-doctor",
+    "description": "Read-only WP-CLI command (wp hosting doctor) that reports autoload size, object cache, overdue cron and PHP memory limits with evidence and a next check.",
+    "type": "wp-cli-package",
+    "license": "MIT",
+    "keywords": ["wp-cli", "wordpress", "hosting", "diagnostics"],
+    "homepage": "https://iammehedi1.github.io/wp-hosting-doctor/",
+    "require": {
+        "php": ">=8.1"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^10.5 || ^11.0"
+    },
+    "autoload": {
+        "psr-4": { "HostingDoctor\\": "src/" },
+        "files": ["command.php"]
+    },
+    "autoload-dev": {
+        "psr-4": { "HostingDoctor\\Tests\\": "tests/Unit/" }
+    },
+    "extra": {
+        "commands": ["hosting doctor"]
+    },
+    "scripts": {
+        "test": "phpunit"
+    },
+    "config": {
+        "sort-packages": true
+    }
+}

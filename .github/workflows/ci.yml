@@ -1,0 +1,136 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  unit:
+    name: PHPUnit (PHP ${{ matrix.php }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        php: ['8.1', '8.3', '8.4']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+          tools: composer
+      - run: composer install --no-interaction --no-progress
+      - run: vendor/bin/phpunit
+
+  integration:
+    name: Disposable WordPress fixture
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:11
+        env:
+          # Throwaway credentials for a CI-only container that is destroyed after the job.
+          MARIADB_ROOT_PASSWORD: fixture-root-pass
+          MARIADB_DATABASE: wp_fixture
+          MARIADB_USER: wp_fixture
+          MARIADB_PASSWORD: fixture-db-pass
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=30
+    env:
+      WP_PATH: ${{ github.workspace }}/.fixture/wordpress
+      OUT: ${{ github.workspace }}/.fixture/out
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+          extensions: mysqli
+          ini-values: memory_limit=256M
+          tools: wp-cli
+      - name: Install the package from this checkout
+        run: |
+          wp package install "$GITHUB_WORKSPACE"
+          wp package list
+          wp help hosting doctor
+      - name: Install disposable WordPress
+        run: |
+          mkdir -p "$WP_PATH" "$OUT"
+          wp core download --path="$WP_PATH" --quiet
+          wp config create --path="$WP_PATH" --dbname=wp_fixture --dbuser=wp_fixture --dbpass=fixture-db-pass --dbhost=127.0.0.1:3306 --skip-check
+          wp config set --path="$WP_PATH" DISABLE_WP_CRON true --raw
+          wp config set --path="$WP_PATH" WP_MEMORY_LIMIT 256M
+          wp config set --path="$WP_PATH" WP_MAX_MEMORY_LIMIT 512M
+          wp core install --path="$WP_PATH" --url=https://fixture.example.test --title="Hosting Doctor Fixture" \
+            --admin_user=fixture-admin --admin_password="$(openssl rand -hex 16)" --admin_email=admin@example.test --skip-email
+          wp core version --path="$WP_PATH" | tee "$OUT/wordpress-version.txt"
+      - name: Seed deliberate bloat
+        run: wp eval-file tests/fixture/seed.php --path="$WP_PATH"
+      - name: Control - a plain WordPress boot leaves the fixture unchanged
+        run: |
+          wp option get blogname --path="$WP_PATH" >/dev/null   # warm-up boot
+          tests/fixture/checksum.sh > "$OUT/checksum-control-before.txt"
+          wp option get blogname --path="$WP_PATH" >/dev/null
+          tests/fixture/checksum.sh > "$OUT/checksum-before.txt"
+          diff "$OUT/checksum-control-before.txt" "$OUT/checksum-before.txt"
+      - name: Run wp hosting doctor (text and JSON)
+        run: |
+          wp hosting doctor --path="$WP_PATH" | tee "$OUT/doctor.txt"
+          wp hosting doctor --format=json --path="$WP_PATH" | tee "$OUT/doctor.json"
+      - name: Verify the doctor run left the fixture unchanged
+        run: |
+          tests/fixture/checksum.sh > "$OUT/checksum-after.txt"
+          diff "$OUT/checksum-before.txt" "$OUT/checksum-after.txt"
+          echo "unchanged" > "$OUT/fixture-unchanged.txt"
+          cat "$OUT/checksum-after.txt"
+      - name: Assert output
+        run: php tests/fixture/assert-output.php "$OUT/doctor.json" "$OUT/doctor.txt" | tee "$OUT/assertions.txt"
+      - name: The suggested autoload next check runs and prints no values
+        run: |
+          wp option list --autoload=on --fields=option_name,size_bytes --format=csv --path="$WP_PATH" | sort -t, -k2 -rn | head -5 | tee "$OUT/next-check-autoload.txt"
+          ! grep -q 'HD-FIXTURE-VALUE' "$OUT/next-check-autoload.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fixture-run
+          path: .fixture/out/
+          include-hidden-files: true
+
+  pages:
+    name: Build and deploy Pages
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [unit, integration]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: fixture-run
+          path: capture
+      - name: Build site from this commit's fixture capture
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMMIT_SHA: ${{ github.sha }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: php site/build.php capture _site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@v4
