@@ -70,7 +70,7 @@ $value = static function ( $v ) use ( $h ): string {
 $notes = array(
 	'autoload_size' => array(
 		'reads' => 'One SELECT of COUNT and SUM(LENGTH(option_value)) over autoloaded rows, and the names of the five largest. The values are never selected.',
-		'fixture' => 'The fixture seeded four autoloaded options of about 1 MB each (<code>hd_fixture_bloat_1</code> to <code>_4</code>) and one large option with autoload off. Only the four count, which pushes the total past the 3 MiB fail line.',
+		'fixture' => 'The fixture seeded four autoloaded options of about 1 MB each (<code>hd_fixture_bloat_1</code> to <code>_4</code>) and one large option with autoload off. The four push the total past the 3 MiB fail line; the non-autoloaded one is correctly left out.',
 	),
 	'object_cache' => array(
 		'reads' => 'wp_using_ext_object_cache(), whether wp-content/object-cache.php exists, and the class name of the cache object. It does not write a test key.',
@@ -187,7 +187,7 @@ $findings
     <h2 id="raw-title">Raw output</h2>
     <p>The same run, unedited. Download the <a href="sample/doctor.txt">text output</a> or the <a href="sample/doctor.json">JSON output</a>.</p>
     <h3>Text: <code>wp hosting doctor</code></h3>
-    <pre class="code" tabindex="0" aria-label="Text output"><code>{$h( $text )}</code></pre>
+    <pre class="code soft" tabindex="0" aria-label="Text output"><code>{$h( $text )}</code></pre>
     <details>
       <summary>JSON: <code>wp hosting doctor --format=json</code></summary>
       <pre class="code" tabindex="0" aria-label="JSON output"><code>{$h( $json )}</code></pre>
@@ -198,7 +198,7 @@ $findings
     <h2 id="unchanged-title">Read-only proof</h2>
     <p>CI fingerprints the database with <code>CHECKSUM TABLE</code> on every table and a hash of every option row, runs the doctor twice (text and JSON), and fingerprints again. A control step first proves a plain WordPress boot does not change the fingerprint either.</p>
     $verdict
-    <pre class="code" tabindex="0" aria-label="Checksums after the run"><code>{$h( $after )}</code></pre>
+    <pre class="code soft" tabindex="0" aria-label="Checksums after the run"><code>{$h( $after )}</code></pre>
     $assertBlock
   </section>
 

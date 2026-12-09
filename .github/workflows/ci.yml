@@ -21,7 +21,7 @@ jobs:
       matrix:
         php: ['8.1', '8.3', '8.4']
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
@@ -50,7 +50,7 @@ jobs:
       WP_PATH: ${{ github.workspace }}/.fixture/wordpress
       OUT: ${{ github.workspace }}/.fixture/out
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
@@ -99,7 +99,7 @@ jobs:
         run: |
           wp option list --autoload=on --fields=option_name,size_bytes --format=csv --path="$WP_PATH" | sort -t, -k2 -rn | head -5 | tee "$OUT/next-check-autoload.txt"
           ! grep -q 'HD-FIXTURE-VALUE' "$OUT/next-check-autoload.txt"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: fixture-run
           path: .fixture/out/
@@ -118,8 +118,8 @@ jobs:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: fixture-run
           path: capture
@@ -129,8 +129,8 @@ jobs:
           COMMIT_SHA: ${{ github.sha }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
         run: php site/build.php capture _site
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
       - id: deploy
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

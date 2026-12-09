@@ -236,3 +236,6 @@ summary:hover { color: var(--link); }
 @media (prefers-reduced-motion: no-preference) {
   html { scroll-behavior: smooth; }
 }
+
+/* Long next-check lines wrap so the text output reads on a phone; JSON keeps exact layout. */
+.code.soft { white-space: pre-wrap; overflow-wrap: anywhere; }
