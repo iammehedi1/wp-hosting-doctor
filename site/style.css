@@ -99,7 +99,7 @@ p, li { max-width: 70ch; }
 }
 .provenance p { margin: 0 0 0.75rem; }
 .meta { display: flex; flex-wrap: wrap; gap: 0.5rem 2rem; margin: 0; }
-.meta div { display: flex; gap: 0.5rem; align-items: baseline; }
+.meta div { display: flex; gap: 0.5rem; align-items: center; }
 .meta dt { color: var(--muted); font-size: 0.875rem; }
 .meta dd { margin: 0; }
 .meta a { display: inline-flex; min-height: 44px; align-items: center; }
