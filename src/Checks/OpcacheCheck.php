@@ -125,10 +125,13 @@ final class OpcacheCheck {
 		$wasted   = self::int( $mem, 'wasted_memory' );
 		$total    = ( null !== $used && null !== $free && null !== $wasted ) ? $used + $free + $wasted : null;
 		$wastePct = isset( $mem['current_wasted_percentage'] ) ? (float) $mem['current_wasted_percentage'] : null;
-		$maxWaste = isset( $config['opcache.max_wasted_percentage'] ) ? (float) $config['opcache.max_wasted_percentage'] : 5.0;
-		// opcache_get_configuration() reports max_wasted_percentage as a fraction (0.05); ini_get() as a percent.
-		if ( $maxWaste < 1 ) {
-			$maxWaste *= 100;
+		$maxWaste = 5.0;
+		if ( isset( $config['opcache.max_wasted_percentage'] ) ) {
+			$maxWaste = (float) $config['opcache.max_wasted_percentage'];
+			// opcache_get_configuration() reports max_wasted_percentage as a fraction (0.05); ini_get() as a percent.
+			if ( $web ) {
+				$maxWaste *= 100;
+			}
 		}
 
 		$is       = isset( $stats['interned_strings_usage'] ) && is_array( $stats['interned_strings_usage'] ) ? $stats['interned_strings_usage'] : array();

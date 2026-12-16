@@ -95,4 +95,23 @@ final class ReportTest extends TestCase {
 		$this->assertStringContainsString( '| `k` | v\\|w |', $md );
 		$this->assertStringContainsString( '<a id="x-y"></a>', $md );
 	}
+
+	public function test_table_output_keeps_multibyte_text_valid(): void {
+		$long = str_repeat( 'あ', 100 );
+		$f    = new Finding(
+			'unicode_check',
+			'Unicode',
+			Finding::FAIL,
+			$long,
+			array(
+				'notes' => array( $long ),
+				'items' => array( array( 'name' => $long ) ),
+			),
+			array( 'warn' => $long ),
+			$long
+		);
+		$text = Report::toTable( Report::build( array( $f ), 't', array( 'unicode_check' => 'test' ), array() ), 100 );
+		$this->assertSame( 1, preg_match( '//u', $text ) );
+		$this->assertStringContainsString( 'あああ', $text );
+	}
 }

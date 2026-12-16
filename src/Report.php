@@ -94,7 +94,7 @@ final class Report {
 		$sumW = max( 20, $width - strlen( $head ) );
 		$out[] = $head . 'SUMMARY';
 		foreach ( $rows as $f ) {
-			$lines = explode( "\n", wordwrap( $f['summary'], $sumW, "\n", true ) );
+			$lines = explode( "\n", self::wrap( $f['summary'], $sumW, "\n" ) );
 			$out[] = sprintf( '%-8s  %-11s  %-' . $idW . 's  %s', 'none' === $f['severity'] ? '-' : $f['severity'], $f['status'], $f['id'], array_shift( $lines ) );
 			foreach ( $lines as $l ) {
 				$out[] = str_repeat( ' ', strlen( $head ) ) . $l;
@@ -119,7 +119,7 @@ final class Report {
 				return "$k $v";
 			}, array_keys( $f['thresholds'] ), $f['thresholds'] ) );
 			foreach ( array( 'thresholds: ' . $thr, 'next: ' . $f['next_check'] ) as $para ) {
-				foreach ( explode( "\n", wordwrap( $para, $width - 8, "\n", true ) ) as $i => $l ) {
+				foreach ( explode( "\n", self::wrap( $para, $width - 8, "\n" ) ) as $i => $l ) {
 					$out[] = ( 0 === $i ? '  ' : '        ' ) . $l;
 				}
 			}
@@ -143,21 +143,91 @@ final class Report {
 			$w = array();
 			foreach ( $cols as $i => $unused ) {
 				$w[ $i ] = min( 48, max( array_map( static function ( $r ) use ( $i ) {
-					return strlen( $r[ $i ] );
+					return self::charLen( $r[ $i ] );
 				}, $cells ) ) );
 			}
 			$lines = array( '  ' . $key . ':' );
 			foreach ( $cells as $r ) {
 				$line = '    ';
 				foreach ( $r as $i => $cell ) {
-					$cell  = strlen( $cell ) > $w[ $i ] ? substr( $cell, 0, $w[ $i ] - 1 ) . '~' : $cell;
-					$line .= str_pad( $cell, $w[ $i ] + 2 );
+					$len = self::charLen( $cell );
+					if ( $len > $w[ $i ] ) {
+						$cell = self::truncate( $cell, max( 0, $w[ $i ] - 1 ) ) . '~';
+						$len  = self::charLen( $cell );
+					}
+					$line .= $cell . str_repeat( ' ', max( 0, $w[ $i ] - $len + 2 ) );
 				}
 				$lines[] = rtrim( $line );
 			}
 			return $lines;
 		}
-		return explode( "\n", wordwrap( '  ' . $key . ': ' . self::scalar( $value ), $width - 6, "\n      ", true ) );
+		return explode( "\n", self::wrap( '  ' . $key . ': ' . self::scalar( $value ), $width - 6, "\n      " ) );
+	}
+
+	/** @return list<string>|null */
+	private static function chars( string $s ): ?array {
+		$chars = preg_split( '//u', $s, -1, PREG_SPLIT_NO_EMPTY );
+		return false === $chars ? null : $chars;
+	}
+
+	private static function charLen( string $s ): int {
+		$chars = self::chars( $s );
+		return null === $chars ? strlen( $s ) : count( $chars );
+	}
+
+	private static function truncate( string $s, int $length ): string {
+		$chars = self::chars( $s );
+		if ( null === $chars ) {
+			return substr( $s, 0, max( 0, $length ) );
+		}
+		return implode( '', array_slice( $chars, 0, max( 0, $length ) ) );
+	}
+
+	/**
+	 * UTF-8 safe wordwrap substitute for cut=true, matching PHP's wordwrap behaviour but counting
+	 * characters instead of bytes.
+	 */
+	private static function wrap( string $text, int $width, string $break = "\n" ): string {
+		$width = max( 1, $width );
+		$out   = array();
+		foreach ( explode( "\n", $text ) as $paragraph ) {
+			$chars = self::chars( $paragraph );
+			if ( null === $chars ) {
+				$out[] = wordwrap( $paragraph, $width, $break, true );
+				continue;
+			}
+			$segments = array();
+			$current  = array();
+			foreach ( $chars as $ch ) {
+				if ( count( $current ) + 1 > $width ) {
+					if ( ' ' === $ch ) {
+						$segments[] = implode( '', $current );
+						$current    = array();
+						continue;
+					}
+					$space = -1;
+					for ( $j = count( $current ) - 1; $j >= 0; $j-- ) {
+						if ( ' ' === $current[ $j ] ) {
+							$space = $j;
+							break;
+						}
+					}
+					if ( $space >= 0 ) {
+						$segments[] = implode( '', array_slice( $current, 0, $space ) );
+						$current    = array_slice( $current, $space + 1 );
+					} else {
+						$segments[] = implode( '', $current );
+						$current    = array();
+					}
+				}
+				$current[] = $ch;
+			}
+			if ( array() !== $current || array() === $segments ) {
+				$segments[] = implode( '', $current );
+			}
+			$out[] = implode( $break, $segments );
+		}
+		return implode( "\n", $out );
 	}
 
 	/** @param array<mixed> $v */

@@ -68,7 +68,7 @@ flowchart LR
 
 Decisions that are not obvious:
 
-- **Checks are pure.** Every check takes a plain array of evidence and returns a `Finding`. Only `Collector` and the probes touch WordPress, so the rules are unit-tested with fakes (94 tests) and the integration matrix proves the reads.
+- **Checks are pure.** Every check takes a plain array of evidence and returns a `Finding`. Only `Collector` and the probes touch WordPress, so the rules are unit-tested with fakes (99 tests) and the integration matrix proves the reads.
 - **Severity is status x impact.** A fail on a high-impact check (PHP EOL, autoload) is critical; a warn on a low-impact one is low. The table is ranked by it.
 - **The CLI is not the web server.** OPcache and PHP version are judged from the CLI unless you pass `--web-snapshot`, a JSON file produced by `bin/web-snapshot.php` run through PHP-FPM itself:
 

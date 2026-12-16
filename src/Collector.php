@@ -86,6 +86,9 @@ final class Collector {
 				throw new \InvalidArgumentException( sprintf( 'Unknown check "%s". Checks: %s. Groups: %s.', $s, implode( ', ', array_keys( self::CHECKS ) ), implode( ', ', array_unique( self::CHECKS ) ) ) );
 			}
 		}
+		if ( ! $want ) {
+			throw new \InvalidArgumentException( 'No checks selected. Provide check ids or group names, or omit --check to run every check.' );
+		}
 		return array_values( array_filter( array_keys( self::CHECKS ), static function ( $id ) use ( $want ) {
 			return isset( $want[ $id ] );
 		} ) );

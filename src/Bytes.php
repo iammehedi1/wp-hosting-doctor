@@ -18,7 +18,11 @@ final class Bytes {
 			return null;
 		}
 		$mult = array( 'g' => 1073741824, 'm' => 1048576, 'k' => 1024, '' => 1 );
-		return (int) $m[1] * $mult[ $m[2] ];
+		$n    = (int) $m[1];
+		if ( $n > intdiv( PHP_INT_MAX, $mult[ $m[2] ] ) ) {
+			return PHP_INT_MAX;
+		}
+		return $n * $mult[ $m[2] ];
 	}
 
 	public static function human( int $bytes ): string {

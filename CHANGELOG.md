@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `Bytes::parse()` no longer throws a `TypeError` on huge numeric values with a K/M/G suffix; it saturates at `PHP_INT_MAX`.
+- Terminal report output preserves valid UTF-8 for multibyte summaries, thresholds, next checks and evidence tables (character-based wrapping, truncation and padding).
+- `WebSnapshot::fromJson()` rejects non-scalar `memory_limit` and `generated_at` values with `InvalidArgumentException` instead of coercing with PHP warnings.
+- OPcache `max_wasted_percentage` from the CLI `ini_get()` value below 1 is no longer treated as a fraction and multiplied by 100.
+- `--check=` with only empty selectors now exits 4 (usage error) instead of running zero checks and reporting OK.
+- `cron_overdue` next-step guidance for an oversized cron option without duplicate schedules now refers to the cron option instead of a duplicated hook.
+- Test suite: 99 PHPUnit tests.
+
 ## 0.2.0 (2026-12-16)
 
 ### Added

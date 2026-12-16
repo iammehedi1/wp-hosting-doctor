@@ -136,4 +136,9 @@ final class MiscChecksTest extends TestCase {
 		$this->expectException( \InvalidArgumentException::class );
 		Collector::select( array( 'nope' ) );
 	}
+
+	public function test_check_selection_rejects_empty_selector_list(): void {
+		$this->expectException( \InvalidArgumentException::class );
+		Collector::select( array( '' ) );
+	}
 }

@@ -56,4 +56,11 @@ final class CronCheckTest extends TestCase {
 		$this->assertStringContainsString( 'system scheduler', CronCheck::evaluate( $events, self::NOW, true )->nextCheck );
 		$this->assertStringContainsString( 'page visits', CronCheck::evaluate( $events, self::NOW, false )->nextCheck );
 	}
+
+	public function test_large_cron_option_without_duplicates_gets_option_next_check(): void {
+		$f = CronCheck::evaluate( array(), self::NOW, false, false, 1048576 );
+		$this->assertSame( Finding::WARN, $f->status );
+		$this->assertStringContainsString( 'cron option', $f->nextCheck );
+		$this->assertStringNotContainsString( 'duplicated hook', $f->nextCheck );
+	}
 }

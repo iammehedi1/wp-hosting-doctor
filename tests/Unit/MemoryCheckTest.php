@@ -62,5 +62,7 @@ final class MemoryCheckTest extends TestCase {
 		$this->assertSame( -1, Bytes::parse( '-1' ) );
 		$this->assertNull( Bytes::parse( '' ) );
 		$this->assertNull( Bytes::parse( '12X' ) );
+		$this->assertSame( PHP_INT_MAX, Bytes::parse( '99999999999999999999G' ) );
+		$this->assertSame( PHP_INT_MAX, Bytes::parse( '9223372036854775808M' ) );
 	}
 }

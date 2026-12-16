@@ -40,14 +40,23 @@ final class WebSnapshot {
 		if ( 'cli' === $data['sapi'] ) {
 			throw new \InvalidArgumentException( 'This snapshot was taken by the CLI, not the web SAPI. Run bin/web-snapshot.php through PHP-FPM (see README).' );
 		}
-		$s                = new self();
-		$s->phpVersion    = $data['php_version'];
-		$s->sapi          = $data['sapi'];
-		$s->memoryLimit   = isset( $data['memory_limit'] ) ? (string) $data['memory_limit'] : null;
+		$s              = new self();
+		$s->phpVersion  = $data['php_version'];
+		$s->sapi        = $data['sapi'];
+		$s->memoryLimit = null;
+		if ( array_key_exists( 'memory_limit', $data ) && null !== $data['memory_limit'] ) {
+			if ( ! is_scalar( $data['memory_limit'] ) ) {
+				throw new \InvalidArgumentException( 'Web snapshot memory_limit must be a string.' );
+			}
+			$s->memoryLimit = (string) $data['memory_limit'];
+		}
 		$s->opcacheLoaded = ! empty( $data['opcache_loaded'] );
 		$s->opcacheConfig = isset( $data['opcache_config'] ) && is_array( $data['opcache_config'] ) ? $data['opcache_config'] : array();
 		$s->opcacheStatus = isset( $data['opcache_status'] ) && is_array( $data['opcache_status'] ) ? $data['opcache_status'] : null;
-		$s->generatedAt   = isset( $data['generated_at'] ) ? (int) $data['generated_at'] : 0;
+		if ( isset( $data['generated_at'] ) && ! is_scalar( $data['generated_at'] ) ) {
+			throw new \InvalidArgumentException( 'Web snapshot generated_at must be a timestamp.' );
+		}
+		$s->generatedAt = isset( $data['generated_at'] ) ? (int) $data['generated_at'] : 0;
 		return $s;
 	}
 }

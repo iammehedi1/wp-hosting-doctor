@@ -97,6 +97,32 @@ final class OpcacheCheckTest extends TestCase {
 		$this->assertStringContainsString( 'web-snapshot', $f->nextCheck );
 	}
 
+	public function test_cli_small_max_wasted_percentage_is_not_multiplied_as_a_fraction(): void {
+		$f = OpcacheCheck::evaluate( array(
+			'source'           => 'cli',
+			'loaded'           => true,
+			'enabled'          => true,
+			'config'           => array(
+				'opcache.memory_consumption'      => '128',
+				'opcache.interned_strings_buffer' => '16',
+				'opcache.max_accelerated_files'   => '10000',
+				'opcache.max_wasted_percentage'   => '0.5',
+				'opcache.validate_timestamps'     => '1',
+			),
+			'status'           => array(
+				'cache_full'             => false,
+				'memory_usage'           => array( 'used_memory' => 90000000, 'free_memory' => 100000000, 'wasted_memory' => 500000, 'current_wasted_percentage' => 0.6 ),
+				'interned_strings_usage' => array( 'buffer_size' => 16777216, 'used_memory' => 1000000 ),
+				'opcache_statistics'     => array( 'num_cached_scripts' => 100, 'max_cached_keys' => 32531, 'hits' => 10000, 'misses' => 0, 'oom_restarts' => 0, 'hash_restarts' => 0, 'manual_restarts' => 0, 'start_time' => self::NOW - 7200 ),
+			),
+			'php_files'        => 100,
+			'php_files_capped' => false,
+			'now'              => self::NOW,
+		) );
+		$this->assertSame( 0.5, $f->evidence['max_wasted_percent'] );
+		$this->assertSame( Finding::WARN, $f->status );
+	}
+
 	public function test_cli_without_extension_is_unavailable(): void {
 		$f = OpcacheCheck::evaluate( array( 'source' => 'cli', 'loaded' => false, 'enabled' => null, 'config' => array(), 'status' => null, 'php_files' => null, 'php_files_capped' => false, 'now' => self::NOW ) );
 		$this->assertSame( Finding::UNAVAILABLE, $f->status );

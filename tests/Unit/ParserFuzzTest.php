@@ -79,6 +79,22 @@ final class ParserFuzzTest extends TestCase {
 		}
 	}
 
+	public function test_snapshot_rejects_malformed_field_types(): void {
+		$base = array( 'wp_hosting_doctor_snapshot' => 1, 'php_version' => '8.3.14', 'sapi' => 'fpm-fcgi' );
+		$bad  = array(
+			'memory_limit array'  => $base + array( 'memory_limit' => array( '256M' ) ),
+			'generated_at object' => $base + array( 'generated_at' => array( 'when' => 1 ) ),
+		);
+		foreach ( $bad as $name => $data ) {
+			try {
+				WebSnapshot::fromJson( (string) json_encode( $data ) );
+				$this->fail( "$name was accepted" );
+			} catch ( \InvalidArgumentException $e ) {
+				$this->addToAssertionCount( 1 );
+			}
+		}
+	}
+
 	public function test_like_pattern_never_has_an_unescaped_wildcard_from_literal_text(): void {
 		$esc = static function ( string $s ): string {
 			return addcslashes( $s, '_%\\' );

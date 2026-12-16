@@ -100,10 +100,12 @@ final class CronCheck {
 			$summary .= sprintf( ' The cron option is %s and is rewritten after every run.', Bytes::human( $cronOptionBytes ) );
 		}
 		$next    = array() === $overdue
-			? 'Find the plugin that schedules the duplicated hook (`wp cron event list --hook=<hook> --fields=hook,next_run_relative,recurrence`); it is missing a wp_next_scheduled() guard.'
+			? ( $duplicates
+				? 'Find the plugin that schedules the duplicated hook (`wp cron event list --hook=<hook> --fields=hook,next_run_relative,recurrence`); it is missing a wp_next_scheduled() guard.'
+				: 'The cron option is large; list events with `wp cron event list --fields=hook,next_run_relative,recurrence` and find hooks scheduled with unique arguments on every request.' )
 			: ( true === $disableWpCron
-			? 'DISABLE_WP_CRON is true, so WP-Cron only runs when a system scheduler calls it. Check the server crontab or host scheduler for `wp cron event run --due-now` (or wp-cron.php) and its last successful run.'
-			: 'WP-Cron runs on page visits. List due events with `wp cron event list --fields=hook,next_run_relative`, check Site Health for blocked loopback requests, and consider a system cron that runs `wp cron event run --due-now`.' );
+				? 'DISABLE_WP_CRON is true, so WP-Cron only runs when a system scheduler calls it. Check the server crontab or host scheduler for `wp cron event run --due-now` (or wp-cron.php) and its last successful run.'
+				: 'WP-Cron runs on page visits. List due events with `wp cron event list --fields=hook,next_run_relative`, check Site Health for blocked loopback requests, and consider a system cron that runs `wp cron event run --due-now`.' );
 
 		return new Finding( 'cron_overdue', 'Overdue cron events', $status, $summary, $evidence, $thresholds, $next );
 	}
