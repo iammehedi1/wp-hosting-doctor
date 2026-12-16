@@ -17,6 +17,7 @@ final class AutoloadCheckTest extends TestCase {
 		);
 	}
 
+	/** @dataProvider boundaries */
 	#[DataProvider( 'boundaries' )]
 	public function test_threshold_boundaries( int $bytes, string $expected ): void {
 		$this->assertSame( $expected, AutoloadCheck::evaluate( $bytes, 10 )->status );
@@ -30,9 +31,21 @@ final class AutoloadCheckTest extends TestCase {
 	}
 
 	public function test_evidence_lists_names_and_sizes_only(): void {
-		$f = AutoloadCheck::evaluate( 900000, 3, array( 'big_option' => 800000, 'small' => 100000 ) );
-		$this->assertSame( array( 'option_name' => 'big_option', 'bytes' => 800000 ), $f->evidence['largest_options'][0] );
-		$this->assertSame( array( 'option_name', 'bytes' ), array_keys( $f->evidence['largest_options'][1] ) );
+		$largest = array( array( 'option_name' => 'big_option', 'bytes' => 800000, 'owner' => 'unknown', 'matched_by' => 'unknown' ) );
+		$f       = AutoloadCheck::evaluate( 900000, 3, $largest );
+		$this->assertSame( $largest, $f->evidence['largest_options'] );
 		$this->assertStringContainsString( 'size_bytes', $f->nextCheck );
+	}
+
+	public function test_summary_names_largest_owner_and_orphans(): void {
+		$owners = array(
+			array( 'owner' => 'Yoast SEO (not installed)', 'options' => 3, 'bytes' => 600000, 'installed' => false ),
+			array( 'owner' => 'WordPress core', 'options' => 90, 'bytes' => 300000, 'installed' => true ),
+		);
+		$f = AutoloadCheck::evaluate( 900000, 93, array(), $owners );
+		$this->assertSame( Finding::WARN, $f->status );
+		$this->assertStringContainsString( 'Largest owner: Yoast SEO (not installed) with 585.9 KiB (67%)', $f->summary );
+		$this->assertStringContainsString( 'belongs to plugins that are not installed', $f->summary );
+		$this->assertSame( Finding::IMPACT_HIGH, $f->impact );
 	}
 }

@@ -17,13 +17,8 @@ final class Bytes {
 		if ( ! preg_match( '/^(\d+)\s*([kmg]?)b?$/', $value, $m ) ) {
 			return null;
 		}
-		$n = (int) $m[1];
-		return match ( $m[2] ) {
-			'g'     => $n * 1024 * 1024 * 1024,
-			'm'     => $n * 1024 * 1024,
-			'k'     => $n * 1024,
-			default => $n,
-		};
+		$mult = array( 'g' => 1073741824, 'm' => 1048576, 'k' => 1024, '' => 1 );
+		return (int) $m[1] * $mult[ $m[2] ];
 	}
 
 	public static function human( int $bytes ): string {

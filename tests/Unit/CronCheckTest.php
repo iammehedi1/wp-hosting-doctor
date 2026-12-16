@@ -20,6 +20,7 @@ final class CronCheckTest extends TestCase {
 		);
 	}
 
+	/** @dataProvider lags */
 	#[DataProvider( 'lags' )]
 	public function test_lag_boundaries( int $lag, string $expected ): void {
 		$events = array( array( 'hook' => 'h', 'timestamp' => self::NOW - $lag ) );

@@ -3,22 +3,27 @@ namespace HostingDoctor;
 
 final class Report {
 	/** Bump major on breaking JSON changes, minor on added fields. */
-	public const SCHEMA_VERSION = '1.0.0';
-	public const TOOL_VERSION   = '0.1.0';
+	public const SCHEMA_VERSION = '2.0.0';
+	public const TOOL_VERSION   = '0.2.0';
 
-	/** Worst first. overall_status is "ok" only when every check is ok. */
-	private const RANK = array( Finding::FAIL => 3, Finding::WARN => 2, Finding::UNAVAILABLE => 1, Finding::OK => 0 );
+	/** Nagios plugin convention, so the command drops into existing monitoring. */
+	public const EXIT_CODES = array( Finding::OK => 0, Finding::WARN => 1, Finding::FAIL => 2, Finding::UNAVAILABLE => 3 );
+
+	private const STATUS_RANK   = array( Finding::FAIL => 3, Finding::WARN => 2, Finding::UNAVAILABLE => 1, Finding::OK => 0, Finding::SKIP => 0 );
+	private const SEVERITY_RANK = array( 'critical' => 5, 'high' => 4, 'medium' => 3, 'low' => 2, 'unknown' => 1, 'none' => 0 );
 
 	/**
-	 * @param list<Finding> $findings
+	 * @param list<Finding>        $findings
+	 * @param array<string,string> $groups      check id => group
+	 * @param array<string,mixed>  $environment
 	 * @return array<string,mixed>
 	 */
-	public static function build( array $findings, string $generatedAt ): array {
-		$counts  = array( Finding::OK => 0, Finding::WARN => 0, Finding::FAIL => 0, Finding::UNAVAILABLE => 0 );
+	public static function build( array $findings, string $generatedAt, array $groups = array(), array $environment = array() ): array {
+		$counts  = array( Finding::OK => 0, Finding::WARN => 0, Finding::FAIL => 0, Finding::UNAVAILABLE => 0, Finding::SKIP => 0 );
 		$overall = Finding::OK;
 		foreach ( $findings as $f ) {
 			++$counts[ $f->status ];
-			if ( self::RANK[ $f->status ] > self::RANK[ $overall ] ) {
+			if ( self::STATUS_RANK[ $f->status ] > self::STATUS_RANK[ $overall ] ) {
 				$overall = $f->status;
 			}
 		}
@@ -29,60 +34,229 @@ final class Report {
 			'tool_version'   => self::TOOL_VERSION,
 			'generated_at'   => $generatedAt,
 			'read_only'      => true,
+			'environment'    => $environment,
 			'overall_status' => $overall,
+			'exit_code'      => self::EXIT_CODES[ $overall ],
 			'counts'         => $counts,
-			'findings'       => array_map( static fn( Finding $f ) => $f->toArray(), $findings ),
+			'findings'       => array_map( static function ( Finding $f ) use ( $groups ) {
+				return $f->toArray( $groups[ $f->id ] ?? '' );
+			}, $findings ),
 		);
 	}
 
+	/** @param array<string,mixed> $report */
 	public static function toJson( array $report ): string {
-		return json_encode( $report, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR ) . "\n";
+		return json_encode( $report, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_PARTIAL_OUTPUT_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE ) . "\n";
 	}
 
-	public static function toText( array $report ): string {
-		$out   = array();
-		$out[] = sprintf( 'WP Hosting Doctor %s  (read-only, schema %s)', $report['tool_version'], $report['schema_version'] );
-		$out[] = sprintf( 'Overall: %s   ok %d / warn %d / fail %d / unavailable %d',
-			strtoupper( $report['overall_status'] ), $report['counts']['ok'], $report['counts']['warn'], $report['counts']['fail'], $report['counts']['unavailable'] );
+	/**
+	 * Findings worst first: severity, then status, then report order.
+	 *
+	 * @param array<string,mixed> $report
+	 * @return list<array<string,mixed>>
+	 */
+	public static function ranked( array $report ): array {
+		$rows = $report['findings'];
+		$pos  = array_flip( array_column( $rows, 'id' ) );
+		usort( $rows, static function ( $a, $b ) use ( $pos ) {
+			return array( self::SEVERITY_RANK[ $b['severity'] ], self::STATUS_RANK[ $b['status'] ], $pos[ $a['id'] ] )
+				<=> array( self::SEVERITY_RANK[ $a['severity'] ], self::STATUS_RANK[ $a['status'] ], $pos[ $b['id'] ] );
+		} );
+		return $rows;
+	}
 
-		foreach ( $report['findings'] as $f ) {
-			$out[] = '';
-			$out[] = sprintf( '[%s] %s', strtoupper( $f['status'] ), $f['title'] );
-			$out[] = '  ' . $f['summary'];
-			$out[] = '  Evidence:';
-			foreach ( $f['evidence'] as $key => $value ) {
-				$out[] = sprintf( '    %s: %s', $key, self::scalar( $value ) );
+	/**
+	 * Terminal output: one summary row per check, then evidence and next check for every finding
+	 * that is not ok or skipped.
+	 *
+	 * @param array<string,mixed> $report
+	 */
+	public static function toTable( array $report, int $width = 100 ): string {
+		$width = max( 60, $width );
+		$c     = $report['counts'];
+		$out   = array();
+		$out[] = sprintf( 'WP Hosting Doctor %s (read-only, schema %s)', $report['tool_version'], $report['schema_version'] );
+		$env   = array_filter( (array) ( $report['environment'] ?? array() ), static function ( $v ) {
+			return null !== $v && '' !== $v && false !== $v;
+		} );
+		if ( $env ) {
+			$out[] = implode( '  ', array_map( static function ( $k, $v ) {
+				return $k . ' ' . ( true === $v ? 'yes' : $v );
+			}, array_keys( $env ), $env ) );
+		}
+		$out[] = sprintf( 'Overall: %s (exit %d)   fail %d  warn %d  unavailable %d  ok %d  skipped %d',
+			strtoupper( $report['overall_status'] ), $report['exit_code'], $c['fail'], $c['warn'], $c['unavailable'], $c['ok'], $c['skip'] );
+		$out[] = '';
+
+		$rows = self::ranked( $report );
+		$idW  = max( 5, ...array_map( 'strlen', array_merge( array( '' ), array_column( $rows, 'id' ) ) ) );
+		$head = sprintf( '%-8s  %-11s  %-' . $idW . 's  ', 'SEVERITY', 'STATUS', 'CHECK' );
+		$sumW = max( 20, $width - strlen( $head ) );
+		$out[] = $head . 'SUMMARY';
+		foreach ( $rows as $f ) {
+			$lines = explode( "\n", wordwrap( $f['summary'], $sumW, "\n", true ) );
+			$out[] = sprintf( '%-8s  %-11s  %-' . $idW . 's  %s', 'none' === $f['severity'] ? '-' : $f['severity'], $f['status'], $f['id'], array_shift( $lines ) );
+			foreach ( $lines as $l ) {
+				$out[] = str_repeat( ' ', strlen( $head ) ) . $l;
 			}
-			$out[] = '  Thresholds: ' . implode( '; ', array_map( static fn( $k, $v ) => "$k $v", array_keys( $f['thresholds'] ), $f['thresholds'] ) );
-			$out[] = '  Next check: ' . $f['next_check'];
+		}
+
+		foreach ( $rows as $f ) {
+			if ( in_array( $f['status'], array( Finding::OK, Finding::SKIP ), true ) ) {
+				continue;
+			}
+			$out[] = '';
+			$out[] = sprintf( '[%s] %s (%s, %s)', strtoupper( $f['status'] ), $f['title'], $f['id'], $f['severity'] );
+			foreach ( $f['evidence'] as $key => $value ) {
+				if ( 'notes' === $key ) {
+					continue;
+				}
+				foreach ( self::evidenceLines( (string) $key, $value, $width ) as $l ) {
+					$out[] = $l;
+				}
+			}
+			$thr = ! $f['thresholds'] ? 'none' : implode( '; ', array_map( static function ( $k, $v ) {
+				return "$k $v";
+			}, array_keys( $f['thresholds'] ), $f['thresholds'] ) );
+			foreach ( array( 'thresholds: ' . $thr, 'next: ' . $f['next_check'] ) as $para ) {
+				foreach ( explode( "\n", wordwrap( $para, $width - 8, "\n", true ) ) as $i => $l ) {
+					$out[] = ( 0 === $i ? '  ' : '        ' ) . $l;
+				}
+			}
 		}
 		return implode( "\n", $out ) . "\n";
 	}
 
-	private static function scalar( mixed $value ): string {
+	/**
+	 * @param mixed $value
+	 * @return list<string>
+	 */
+	private static function evidenceLines( string $key, $value, int $width ): array {
+		if ( is_array( $value ) && $value && self::isTable( $value ) ) {
+			$cols  = array_map( 'strval', array_keys( $value[0] ) );
+			$cells = array( $cols );
+			foreach ( $value as $row ) {
+				$cells[] = array_map( static function ( $c ) use ( $row ) {
+					return self::scalar( $row[ $c ] ?? null );
+				}, $cols );
+			}
+			$w = array();
+			foreach ( $cols as $i => $unused ) {
+				$w[ $i ] = min( 48, max( array_map( static function ( $r ) use ( $i ) {
+					return strlen( $r[ $i ] );
+				}, $cells ) ) );
+			}
+			$lines = array( '  ' . $key . ':' );
+			foreach ( $cells as $r ) {
+				$line = '    ';
+				foreach ( $r as $i => $cell ) {
+					$cell  = strlen( $cell ) > $w[ $i ] ? substr( $cell, 0, $w[ $i ] - 1 ) . '~' : $cell;
+					$line .= str_pad( $cell, $w[ $i ] + 2 );
+				}
+				$lines[] = rtrim( $line );
+			}
+			return $lines;
+		}
+		return explode( "\n", wordwrap( '  ' . $key . ': ' . self::scalar( $value ), $width - 6, "\n      ", true ) );
+	}
+
+	/** @param array<mixed> $v */
+	private static function isTable( array $v ): bool {
+		if ( array_keys( $v ) !== range( 0, count( $v ) - 1 ) ) {
+			return false;
+		}
+		foreach ( $v as $row ) {
+			if ( ! is_array( $row ) || array_keys( $row ) !== array_keys( $v[0] ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** @param mixed $value */
+	public static function scalar( $value ): string {
 		if ( null === $value ) {
-			return 'unavailable';
+			return 'n/a';
 		}
 		if ( is_bool( $value ) ) {
 			return $value ? 'true' : 'false';
+		}
+		if ( is_int( $value ) ) {
+			return number_format( $value, 0, '.', '' );
 		}
 		if ( is_array( $value ) ) {
 			if ( array() === $value ) {
 				return 'none';
 			}
-			return implode( ', ', array_map( static function ( $item ) {
-				if ( ! is_array( $item ) ) {
-					return (string) $item;
-				}
-				if ( isset( $item['option_name'] ) ) {
-					return $item['option_name'] . ' (' . Bytes::human( $item['bytes'] ) . ')';
-				}
-				if ( isset( $item['hook'] ) ) {
-					return $item['hook'] . ' (' . Bytes::duration( $item['late_seconds'] ) . ' late)';
-				}
-				return json_encode( $item );
-			}, $value ) );
+			if ( array_keys( $value ) === range( 0, count( $value ) - 1 ) ) {
+				return implode( ', ', array_map( array( self::class, 'scalar' ), $value ) );
+			}
+			return implode( ', ', array_map( static function ( $k, $v ) {
+				return $k . '=' . self::scalar( $v );
+			}, array_keys( $value ), $value ) );
 		}
 		return (string) $value;
+	}
+
+	/**
+	 * Markdown for tickets and runbooks: summary table, then every finding with its evidence.
+	 *
+	 * @param array<string,mixed> $report
+	 */
+	public static function toMarkdown( array $report ): string {
+		$md   = array();
+		$md[] = '# WP Hosting Doctor report';
+		$md[] = '';
+		$md[] = sprintf( '**Overall: %s** (exit %d). Generated %s by wp-hosting-doctor %s, schema %s, read-only.', strtoupper( $report['overall_status'] ), $report['exit_code'], $report['generated_at'], $report['tool_version'], $report['schema_version'] );
+		$env  = array_filter( (array) ( $report['environment'] ?? array() ), static function ( $v ) {
+			return null !== $v;
+		} );
+		if ( $env ) {
+			$md[] = '';
+			$md[] = implode( ' · ', array_map( static function ( $k, $v ) {
+				return $k . ' `' . self::scalar( $v ) . '`';
+			}, array_keys( $env ), $env ) );
+		}
+		$md[] = '';
+		$md[] = '| Severity | Status | Check | Summary |';
+		$md[] = '|---|---|---|---|';
+		$rows = self::ranked( $report );
+		foreach ( $rows as $f ) {
+			$md[] = sprintf( '| %s | %s | [`%s`](#%s) | %s |', $f['severity'], $f['status'], $f['id'], str_replace( '_', '-', $f['id'] ), self::cell( $f['summary'] ) );
+		}
+		foreach ( $rows as $f ) {
+			if ( Finding::SKIP === $f['status'] ) {
+				continue;
+			}
+			$md[] = '';
+			$md[] = sprintf( '<a id="%s"></a>', str_replace( '_', '-', $f['id'] ) );
+			$md[] = sprintf( '## %s (`%s`): %s', $f['title'], $f['id'], $f['status'] );
+			$md[] = '';
+			$md[] = $f['summary'];
+			$md[] = '';
+			$md[] = '| Evidence | Value |';
+			$md[] = '|---|---|';
+			foreach ( $f['evidence'] as $k => $v ) {
+				if ( is_array( $v ) && $v && self::isTable( $v ) ) {
+					$v = implode( '<br>', array_map( static function ( $row ) {
+						return self::scalar( $row );
+					}, $v ) );
+				} else {
+					$v = self::scalar( $v );
+				}
+				$md[] = sprintf( '| `%s` | %s |', $k, self::cell( $v ) );
+			}
+			$md[] = '';
+			$md[] = '**Thresholds:** ' . self::cell( implode( '; ', array_map( static function ( $k, $v ) {
+				return "$k $v";
+			}, array_keys( $f['thresholds'] ), $f['thresholds'] ) ) );
+			$md[] = '';
+			$md[] = '**Next check:** ' . $f['next_check'];
+		}
+		return implode( "\n", $md ) . "\n";
+	}
+
+	private static function cell( string $s ): string {
+		return str_replace( array( '|', "\n" ), array( '\\|', ' ' ), $s );
 	}
 }

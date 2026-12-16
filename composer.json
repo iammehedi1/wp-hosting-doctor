@@ -1,30 +1,55 @@
 {
     "name": "iammehedi1/wp-hosting-doctor",
-    "description": "Read-only WP-CLI command (wp hosting doctor) that reports autoload size, object cache, overdue cron and PHP memory limits with evidence and a next check.",
+    "description": "Read-only WP-CLI command (wp hosting doctor): PHP EOL, OPcache, autoload by owner, transients, table engines, object cache, WP-Cron runner, debug, URLs and a deep Action Scheduler diagnosis.",
     "type": "wp-cli-package",
     "license": "MIT",
-    "keywords": ["wp-cli", "wordpress", "hosting", "diagnostics"],
+    "keywords": [
+        "wp-cli",
+        "wordpress",
+        "hosting",
+        "diagnostics",
+        "action-scheduler",
+        "opcache",
+        "wp-cron",
+        "woocommerce"
+    ],
     "homepage": "https://iammehedi1.github.io/wp-hosting-doctor/",
     "require": {
-        "php": ">=8.1"
+        "php": ">=7.4"
     },
     "require-dev": {
-        "phpunit/phpunit": "^10.5 || ^11.0"
+        "phpunit/phpunit": "^9.6 || ^10.5 || ^11.5",
+        "phpstan/phpstan": "^2.1",
+        "szepeviktor/phpstan-wordpress": "^2.0",
+        "php-stubs/wp-cli-stubs": "^2.11",
+        "woocommerce/action-scheduler": "^4.2"
     },
     "autoload": {
-        "psr-4": { "HostingDoctor\\": "src/" },
-        "files": ["command.php"]
+        "psr-4": {
+            "HostingDoctor\\": "src/"
+        },
+        "files": [
+            "command.php"
+        ]
     },
     "autoload-dev": {
-        "psr-4": { "HostingDoctor\\Tests\\": "tests/Unit/" }
+        "psr-4": {
+            "HostingDoctor\\Tests\\": "tests/Unit/"
+        }
     },
     "extra": {
-        "commands": ["hosting doctor"]
+        "commands": [
+            "hosting doctor"
+        ]
     },
     "scripts": {
-        "test": "phpunit"
+        "test": "phpunit",
+        "analyse": "phpstan analyse --memory-limit=1G"
     },
     "config": {
-        "sort-packages": true
+        "sort-packages": true,
+        "allow-plugins": {
+            "composer/installers": false
+        }
     }
 }

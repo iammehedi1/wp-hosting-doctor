@@ -1,0 +1,24 @@
+includes:
+    - vendor/szepeviktor/phpstan-wordpress/extension.neon
+parameters:
+    level: 8
+    phpVersion: 70400
+    paths:
+        - src
+        - command.php
+        - bin
+    scanFiles:
+        - vendor/php-stubs/wp-cli-stubs/wp-cli-stubs.php
+    scanDirectories:
+        - vendor/woocommerce/action-scheduler/classes
+    # The doctor runs on sites where the WordPress PHPDoc types are not guaranteed (corrupt cron
+    # option, constants defined with odd types), so its defensive checks are intentional.
+    treatPhpDocTypesAsCertain: false
+    dynamicConstantNames:
+        WP_DEBUG_LOG: 'bool|string'
+        WP_DEBUG_DISPLAY: 'bool|null'
+    ignoreErrors:
+        -
+            # The site_urls and debug checks exist to read the raw constants and compare them with the options.
+            identifier: phpstanWP.wpConstant.fetch
+            path: src/Collector.php

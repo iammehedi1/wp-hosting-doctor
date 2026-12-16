@@ -19,6 +19,7 @@ final class MemoryCheckTest extends TestCase {
 		);
 	}
 
+	/** @dataProvider limits */
 	#[DataProvider( 'limits' )]
 	public function test_memory_limit_boundaries( string $limit, string $expected ): void {
 		$this->assertSame( $expected, MemoryCheck::evaluate( $limit, null, null )->status );
