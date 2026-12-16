@@ -172,11 +172,15 @@ jobs:
       - name: PHP-FPM snapshot - judge the web SAPI, not the CLI
         if: matrix.redis
         run: |
+          # setup-php ships php-fpm with the PHP it installs; only the FastCGI client comes from apt.
           sudo apt-get update -q > /dev/null
-          sudo apt-get install -y -q "php${{ matrix.php }}-fpm" libfcgi-bin > /dev/null
-          sudo service "php${{ matrix.php }}-fpm" start
+          sudo apt-get install -y -q libfcgi-bin > /dev/null
+          ls -l /usr/sbin/php-fpm* /run/php/ 2>/dev/null || true
+          sudo service "php${{ matrix.php }}-fpm" start || sudo "/usr/sbin/php-fpm${{ matrix.php }}"
           sudo install -d -m 755 /srv/hd && sudo install -m 644 bin/web-snapshot.php /srv/hd/web-snapshot.php
           sock="/run/php/php${{ matrix.php }}-fpm.sock"
+          for _ in 1 2 3 4 5 6 7 8 9 10; do [ -S "$sock" ] && break; sleep 1; done
+          [ -S "$sock" ] || sock=/run/php/php-fpm.sock
           for _ in 1 2 3 4 5; do sudo env SCRIPT_FILENAME=/srv/hd/web-snapshot.php REQUEST_METHOD=GET cgi-fcgi -bind -connect "$sock" > /dev/null; done
           sudo env SCRIPT_FILENAME=/srv/hd/web-snapshot.php REQUEST_METHOD=GET cgi-fcgi -bind -connect "$sock" > "$OUT/web-snapshot.json"
           set +e
