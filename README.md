@@ -133,10 +133,10 @@ Each leg checksums every table before and after the run and fails if anything ch
 
 ## Related tools
 
-- [slowlog-lens](https://github.com/iammehedi1/slowlog-lens): names the plugin behind slow PHP-FPM requests.
-- [fpm-capacity-planner](https://github.com/iammehedi1/fpm-capacity-planner): sizes a PHP-FPM pool from memory and traffic.
-- [nginx-wp-lint](https://github.com/iammehedi1/nginx-wp-lint): WordPress-aware nginx config linter.
-- [cache-blockers](https://github.com/iammehedi1/cache-blockers): explains why a WordPress page is not cached.
+- [slowlog-lens](https://github.com/iammehedi1/slowlog-lens): WordPress-aware PHP-FPM slowlog analyzer; use it after a doctor finding points to a slow site to name the plugin or theme behind the requests.
+- [fpm-capacity-planner](https://github.com/iammehedi1/fpm-capacity-planner): Sizes PHP-FPM pools from memory, traffic and service times; use it when memory or object-cache findings point to worker pressure or an undersized pool.
+- [nginx-wp-lint](https://github.com/iammehedi1/nginx-wp-lint): WordPress-aware nginx config linter; use it to check nginx caching, timeouts and FastCGI settings behind the hosting problems the doctor reports.
+- [cache-blockers](https://github.com/iammehedi1/cache-blockers): WordPress plugin that names what blocks a page cache; use it when object-cache or page-cache findings need a source inside WordPress.
 
 ## License
 
