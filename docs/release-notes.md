@@ -1,5 +1,37 @@
 # Release notes
 
+## 0.2.0 (2026-12-16)
+
+17 checks (13 new, six of them Action Scheduler diagnoses), severity ranking, table/JSON/markdown output, Nagios exit codes, PHP 7.4+. See CHANGELOG.md for the breaking changes.
+
+### Tested commit
+
+- Code tested on branch `wip/round2`: CI run https://github.com/iammehedi1/wp-hosting-doctor/actions/runs/49845467796 (success: static job and all three integration legs; Pages is skipped on branches).
+- The merge to `main` adds README, CHANGELOG and this file only, and re-runs the same CI; that run builds and deploys Pages from its own captures.
+
+### Checks run locally (macOS, PHP 8.6.0)
+
+- `vendor/bin/phpunit`: 94 tests, 13955 assertions, OK.
+- `vendor/bin/phpstan analyse`: level 8, no errors.
+- WP-CLI 3.0.1 against a local WordPress 7.2 on SQLite with Action Scheduler 4.2.0 and the fixture seeded: `wp hosting doctor` in table, JSON and markdown; `--check=bogus` exits 4.
+- `php site/build.php <captures> <out>` with the CI artifacts from `gh run download`, served locally and driven with Playwright at 1440x900 and 390x844: no horizontal scroll, no console errors, own-report viewer success and error states, keyboard tab order.
+
+### Checks run in CI only (GitHub Actions, ubuntu-26.04)
+
+- PHPStan level 8, PHPUnit, shellcheck (PHP 8.3).
+- Three legs: PHP 7.4 / WordPress 6.5 / Action Scheduler 3.9.3 / MySQL 8.0; PHP 8.1 / WordPress latest / AS latest / MariaDB 11; PHP 8.3 / WordPress latest / AS latest / MariaDB 11 / Redis. Each leg:
+  - unit tests on that PHP; `wp package install "$GITHUB_WORKSPACE"`;
+  - `tests/fixture/seed.php`, a real `wp action-scheduler run`, then `tests/fixture/seed-after-run.php`;
+  - table checksums around a plain boot (control) and around the doctor run: identical;
+  - `php tests/fixture/assert-output.php`: 48 to 49 assertions per leg, all PASS, including the privacy sentinels.
+- PHP 8.3 leg only: `bin/web-snapshot.php` through PHP-FPM with `cgi-fcgi`, then `--web-snapshot`: OPcache judged from FPM runtime statistics (PASS).
+- Pages: built from the same run's three `fixture-*` artifacts; the build refuses to run on a FAIL assertion or a checksum difference.
+
+### Not verified
+
+- MySQL 5.7 and PHP 8.0/8.2/8.4/8.5 were not in the matrix.
+- Real production hosts: every CI result comes from synthetic fixture sites.
+
 ## 0.1.0 (2026-12-09)
 
 First public release of `wp hosting doctor`: a read-only WP-CLI package with four checks (autoloaded option size, persistent object cache, overdue cron events, PHP memory limits). It offers text and JSON output; the JSON format is schema 1.0.0.

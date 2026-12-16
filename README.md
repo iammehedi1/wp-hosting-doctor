@@ -1,133 +1,143 @@
 # wp-hosting-doctor
 
-A read-only WP-CLI package that adds `wp hosting doctor`. It checks four things that commonly explain a slow or unreliable WordPress host:
+A read-only WP-CLI command, `wp hosting doctor`, that finds hosting-level WordPress problems and ranks them by severity, with the evidence, the threshold and the next command to run.
 
-- **Autoloaded options**: total size and the five largest option names (sizes only, never values).
-- **Persistent object cache**: whether an external cache is in use and whether an `object-cache.php` drop-in exists.
-- **Overdue cron events**: how many events are late and by how much (hook names only, never arguments).
-- **PHP memory limits**: effective `memory_limit` against `WP_MEMORY_LIMIT` and `WP_MAX_MEMORY_LIMIT`.
+[![CI](https://github.com/iammehedi1/wp-hosting-doctor/actions/workflows/ci.yml/badge.svg)](https://github.com/iammehedi1/wp-hosting-doctor/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/iammehedi1/wp-hosting-doctor)](https://github.com/iammehedi1/wp-hosting-doctor/releases) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Each finding reports the observed evidence, a status (`ok`, `warn`, `fail`, `unavailable`) and a practical next check. `unavailable` means the evidence could not be read. It never counts as a pass.
+Live sample report, built by CI from three seeded WordPress sites: https://iammehedi1.github.io/wp-hosting-doctor/
 
-Annotated sample run (real output from the CI fixture of the published commit): https://iammehedi1.github.io/wp-hosting-doctor/
+Real terminal output from the PHP 8.1 / WordPress 7.2 / MariaDB 11 CI leg (first lines; synthetic `example.test` site):
 
-## Install
+```text
+WP Hosting Doctor 0.2.0 (read-only, schema 2.0.0)
+wordpress 7.2  php_cli 8.1.34  database 11.8.10-MariaDB-ubu2404  action_scheduler 4.2.0  wp_cli 3.0.1
+Overall: FAIL (exit 2)   fail 10  warn 5  unavailable 0  ok 2  skipped 0
 
-Needs WP-CLI 2.x and PHP 8.1+. For this release, run it only against a disposable local or CI WordPress.
+SEVERITY  STATUS       CHECK               SUMMARY
+critical  fail         php_version         PHP 8.1.34 (cli): end of life since 2025-12-31: no security fixes.
+critical  fail         autoload_size       4.3 MiB autoloaded across 126 options. Largest owner: unknown with 3.9 MiB
+                                           (90%). 298.8 KiB belongs to plugins that are not installed.
+critical  fail         cron_runner         Cron is not running reliably: a recurring event is 3d 0h late. Mode: system
+                                           scheduler expected (DISABLE_WP_CRON), no entry found. No crontab or systemd
+                                           entry mentioning wp-cron.php, `wp cron event run` or `wp action-scheduler
+                                           run` was readable by this user.
+critical  fail         debug_display       Environment "production" (WP_ENVIRONMENT_TYPE constant); WP_DEBUG on.
+                                           WP_DEBUG is on and WP_DEBUG_DISPLAY is not false: PHP notices, warnings and
+                                           file paths are printed into pages visitors and crawlers see. A 12.1 KiB debug
+                                           log sits inside the web root, where it is downloadable unless the web server
+                                           blocks it.
+critical  fail         site_urls           home https://fixture.example.test, siteurl http://fixture.example.test. home
+                                           is https but siteurl is http: wp-admin, login and core assets are linked over
+                                           http, causing mixed content and redirect loops behind an HTTPS proxy.
+critical  fail         as_past_due         600 actions past due, oldest 2d 0h late. Largest share:
+                                           hd_fixture_sync_inventory [hd-fixture-sync] (600). Drain estimate at the last
+```
+
+## Why it exists
+
+Site Health answers "is this WordPress install configured sensibly?". On a shared or managed host the slow and broken sites usually fail one level lower: an end-of-life PHP branch, an OPcache that is too small for the codebase, 4 MiB of autoloaded options left by a removed plugin, a `DISABLE_WP_CRON` with no system cron behind it, or an Action Scheduler queue whose runner died mid-batch. This command reads those facts from the CLI, explains them in hosting terms and exits with a Nagios-style code, so the same run works in a ticket and in monitoring.
+
+## Quick start
 
 ```sh
 wp package install https://github.com/iammehedi1/wp-hosting-doctor.git
-# or from a local checkout
-git clone https://github.com/iammehedi1/wp-hosting-doctor.git
-wp package install ./wp-hosting-doctor
+wp hosting doctor                          # ranked table, details for every non-ok finding
+wp hosting doctor --format=json > report.json
+wp hosting doctor --format=markdown        # paste into a ticket
+wp hosting doctor --check=action_scheduler # one group, or ids: --check=opcache,cron_runner
+wp hosting doctor --list                   # every check id and group
 ```
 
-Remove it with `wp package uninstall iammehedi1/wp-hosting-doctor`.
+Needs PHP 7.4+. Tested with WP-CLI 3.0.1. Open your `report.json` in the [Pages viewer](https://iammehedi1.github.io/wp-hosting-doctor/#own); the file stays in your browser.
 
-## Run
+Exit codes: `0` ok, `1` warn, `2` fail, `3` unavailable (a check could not read its evidence), `4` usage error. `skip` (for example no Action Scheduler) never changes the exit code.
 
-```sh
-wp hosting doctor                 # human-readable text
-wp hosting doctor --format=json   # stable JSON, see below
+## How it works
+
+```mermaid
+flowchart LR
+  CLI[wp hosting doctor] --> C[Collector: WordPress-aware reads]
+  C --> P1[Probe/Db: SELECTs, information_schema]
+  C --> P2[Probe/ActionSchedulerProbe: store API + SQL]
+  C --> P3[Probe/SystemCron: crontab, cron.d, systemd]
+  C --> S[optional --web-snapshot from PHP-FPM]
+  C --> K[Pure checks: evidence in, Finding out]
+  K --> R[Report: severity, ranking, exit code]
+  R --> T[table / json / markdown]
 ```
 
-The command always exits 0 when it runs. Read `overall_status` from the JSON to gate a script.
+Decisions that are not obvious:
 
-## Thresholds (heuristics)
+- **Checks are pure.** Every check takes a plain array of evidence and returns a `Finding`. Only `Collector` and the probes touch WordPress, so the rules are unit-tested with fakes (94 tests) and the integration matrix proves the reads.
+- **Severity is status x impact.** A fail on a high-impact check (PHP EOL, autoload) is critical; a warn on a low-impact one is low. The table is ranked by it.
+- **The CLI is not the web server.** OPcache and PHP version are judged from the CLI unless you pass `--web-snapshot`, a JSON file produced by `bin/web-snapshot.php` run through PHP-FPM itself:
 
-| Check | ok | warn | fail |
-|---|---|---|---|
-| Autoloaded options | < 800 KiB | >= 800 KiB | >= 3 MiB |
-| Object cache | external cache in use | none, or drop-in present but unused | never |
-| Overdue cron | no event >= 15 min late | any event >= 15 min late | oldest event >= 1 hour late |
-| PHP memory | >= 128 MiB or unlimited, constants consistent | < 128 MiB, `WP_MEMORY_LIMIT` above the effective limit, or `WP_MAX_MEMORY_LIMIT` below `WP_MEMORY_LIMIT` | < 64 MiB |
+  ```sh
+  SCRIPT_FILENAME=$(wp package path iammehedi1/wp-hosting-doctor)/bin/web-snapshot.php REQUEST_METHOD=GET \
+    cgi-fcgi -bind -connect /run/php/php-fpm.sock > web.json
+  wp hosting doctor --web-snapshot=web.json --check=php
+  ```
 
-Why these numbers:
+  The snapshot script refuses to answer an HTTP request (it returns 403 when `REMOTE_ADDR` is set).
+- **Action Scheduler is diagnosed, not counted.** Six checks use the store API (`query_actions`, `action_counts`, `fetch_action`) and read-only SQL against `actionscheduler_*`: past-due backlog by hook and group with a drain estimate, claims held past Action Scheduler's own failure period, failures clustered by hook and classified (missing callback, timeout, fatal, exception) from the log message formats, storms of identical pending actions, table growth against the retention period, and the runner (WP-Cron vs system cron, queue lag, last completion). Log messages and action args are never printed.
+- **Attribution.** Autoloaded options, transients and tables are attributed to core, an installed plugin slug or a known prefix, so "290 KiB from a plugin that is not installed" is a finding, not a guess.
 
-- 800 KiB is the WordPress core Site Health default for autoloaded options. 3 MiB is the point where loading `alloptions` on every request (or storing it as one object-cache key) commonly hurts.
-- WP-Cron fires on page visits, so a few minutes of lag is normal. 15 minutes means nothing ran; an hour usually means cron is broken (blocked loopback, or `DISABLE_WP_CRON` without a system cron).
-- Missing a persistent cache is a warn, not a fail: it is fine for small sites and costly for busy ones.
-- The memory check reads the CLI process after WordPress boots. Web requests may use a different php.ini or PHP-FPM pool, and the next check says so every time.
+## Checks
 
-Boundaries are inclusive (`>=`) and every one is covered by a PHPUnit test.
+| Id | Group | Fails when (summary) |
+|---|---|---|
+| `php_version` | php | branch past end of life (warn within 180 days); CLI and web on different branches warns |
+| `memory_limits` | php | effective limit below 128 MiB or inconsistent `WP_*_MEMORY_LIMIT` (warn) |
+| `opcache` | php | off on the web SAPI, OOM/hash restarts, cache full, hit rate < 80% after 1 h |
+| `autoload_size` | database | >= 3 MiB autoloaded (warn at 800 KiB); top owners listed |
+| `expired_transients` | database | >= 50,000 expired rows or 32 MiB (warn at 1,000 or 1 MiB) |
+| `table_health` | database | a core table not on InnoDB; plugin MyISAM, mixed collations, fragmentation warn |
+| `object_cache` | cache | drop-in present but backend disconnected; version mismatch warns |
+| `cron_overdue` | cron | oldest event >= 1 h late; duplicate schedules, 1 MiB cron option warn |
+| `cron_runner` | cron | recurring events >= 1 h late; `DISABLE_WP_CRON` with no system cron entry warns |
+| `debug_display` | config | production with errors displayed; debug.log in the web root warns |
+| `site_urls` | config | https home with http siteurl, or different hosts |
+| `as_past_due` | action_scheduler | oldest >= 1 day late or >= 10,000 past due |
+| `as_stale_claims` | action_scheduler | stale claims >= allowed concurrent batches (the queue is blocked) |
+| `as_failures` | action_scheduler | a hook with >= 100 failures, >= 50% failure rate, or a stopped recurring action |
+| `as_storms` | action_scheduler | >= 1,000 identical pending copies or >= 10,000 creations per hour |
+| `as_retention` | action_scheduler | >= 250k rows or 2 GiB; cleanup action a day late warns |
+| `as_runner` | action_scheduler | past-due actions and nothing completed in the last hour |
 
-## JSON output (schema 1.0.0)
+Every finding in JSON (schema 2.0.0) carries `id`, `group`, `title`, `status`, `severity`, `impact`, `summary`, `evidence`, `thresholds` and `next_check`.
 
-```json
-{
-  "schema_version": "1.0.0",
-  "tool": "wp-hosting-doctor",
-  "tool_version": "0.1.0",
-  "generated_at": "2026-01-01T00:00:00Z",
-  "read_only": true,
-  "overall_status": "fail",
-  "counts": { "ok": 1, "warn": 1, "fail": 2, "unavailable": 0 },
-  "findings": [
-    {
-      "id": "autoload_size",
-      "title": "Autoloaded options",
-      "status": "fail",
-      "summary": "...",
-      "evidence": { "total_bytes": 4080000, "option_count": 130, "largest_options": [{ "option_name": "...", "bytes": 1020000 }] },
-      "thresholds": { "warn": "...", "fail": "..." },
-      "next_check": "..."
-    }
-  ]
-}
-```
+## Compatibility and test matrix
 
-- Finding ids and order are fixed: `autoload_size`, `object_cache`, `cron_overdue`, `memory_limits`.
-- `overall_status` is the worst finding, ranked `fail > warn > unavailable > ok`. It is `ok` only when every check is `ok`.
-- An evidence value of `null` means it could not be read.
-- `schema_version` follows semver: a new field bumps the minor; a removed or renamed field bumps the major.
+CI runs PHPStan level 8 (with `phpVersion: 70400`), PHPUnit and shellcheck, then installs the package with `wp package install` into three disposable WordPress sites, seeds every problem above and asserts each one is found:
 
-## What it reads, and what it never touches
+| Leg | PHP | WordPress | Action Scheduler | Database | Extra |
+|---|---|---|---|---|---|
+| 1 | 7.4 | 6.5 | 3.9.3 | MySQL 8.0 | |
+| 2 | 8.1 | latest | latest | MariaDB 11 | |
+| 3 | 8.3 | latest | latest | MariaDB 11 | Redis + redis-cache, PHP-FPM web snapshot |
 
-- One `SELECT COUNT(*), SUM(LENGTH(option_value))` and one `SELECT option_name, LENGTH(option_value) ... LIMIT 5` over autoloaded rows. It never selects option values.
-- `_get_cron_array()`. Hook names and timestamps are kept; arguments are dropped before evaluation.
-- `wp_using_ext_object_cache()`, `file_exists(WP_CONTENT_DIR . '/object-cache.php')`, and the cache object's class name. It does not write a test key.
-- `ini_get('memory_limit')`, `WP_MEMORY_LIMIT`, `WP_MAX_MEMORY_LIMIT`, `DISABLE_WP_CRON`, `ALTERNATE_WP_CRON`. No other wp-config constants are read.
+Each leg checksums every table before and after the run and fails if anything changed. The Pages build refuses to publish if any assertion failed or a checksum differs.
 
-No writes. CI proves the fixture database is byte-identical before and after a run (see Tests).
+## Compared with alternatives
 
-## Tests
+- **`wp doctor check` (wp-cli/doctor-command):** a configurable rule runner (core updates, plugin counts, constants). Good for policy checks you define; it has no OPcache, PHP EOL, Action Scheduler or attribution logic. The two work side by side.
+- **Site Health:** in the dashboard, aimed at site owners, web SAPI only. It flags autoload over 800 KiB but not who owns it, and it does not look at cron runners or Action Scheduler.
+- **Query Monitor:** per-request profiling in the browser. Use it after this tool points at a slow plugin; it does not see queue backlogs or server configuration over time.
 
-Unit tests (no WordPress needed):
+## Limits and safety
 
-```sh
-composer install
-vendor/bin/phpunit
-```
+- Read-only: SELECTs, `information_schema`, `get_option`/`wp_cache_get` style reads, file stats, `crontab -l`. Object-cache reads can populate the cache, as any page view would.
+- Printed: option, hook, table and plugin names, sizes and counts, and the `home`/`siteurl` URLs. Never printed: option values, action args, log messages, crontab lines, DB credentials. CI asserts this with sentinel values.
+- On very large `actionscheduler_*` tables (millions of rows) the GROUP BY queries can take seconds; use `--check=` to skip that group on a busy primary.
+- Thresholds are heuristics from hosting practice, written into every finding so you can disagree with them.
 
-They cover every threshold boundary, missing and unparsable evidence, status roll-up, and the JSON shape.
+## Related tools
 
-The integration test runs only in GitHub Actions (`.github/workflows/ci.yml`, job `integration`):
-
-1. Start a MariaDB 11 service container, then download and install a throwaway WordPress with WP-CLI.
-2. Run `wp package install` from the checked-out commit.
-3. Seed deliberate bloat (`tests/fixture/seed.php`): four ~1 MB autoloaded options, one large non-autoloaded option, three overdue cron events and one future event. `DISABLE_WP_CRON` is set with no system cron.
-4. Control step: fingerprint the DB (`CHECKSUM TABLE` on every table, plus a hash of every option row), boot WordPress once, then fingerprint again. The two must match.
-5. Run `wp hosting doctor` (text and JSON), fingerprint again, and `diff` against the earlier result.
-6. Assert the output (`tests/fixture/assert-output.php`). Seeded names and statuses must be found, the non-autoloaded and future items must be ignored, and seeded option values, cron args and DB credentials must not appear.
-7. Upload the captured output. The Pages job builds the annotated page from that capture.
-
-## Architecture decisions
-
-- **Pure check classes** (`src/Checks/*`) take plain values (ints, strings, bools, lists) and return a `Finding`. They never call WordPress, which is why PHPUnit can test them without it.
-- **One collector** (`src/Collector.php`) is the only WordPress-aware code. It performs read-only calls and hands sizes, names and flags to the checks. Values never cross that line.
-- **Report** (`src/Report.php`) owns the schema version, status roll-up and both renderers.
-- **Pages from CI, not by hand.** `site/build.php` refuses to build without a real capture, so the published sample always matches the commit it was built from.
-- No runtime dependencies. PHPUnit is the only dev dependency.
-
-## Known limits
-
-- Memory evidence comes from the PHP CLI. The doctor cannot see the web SAPI's limit; compare with Site Health.
-- Object cache health is state only. It does not measure hit rate or test connectivity, because that would mean writing a key.
-- Autoload size is `LENGTH(option_value)` in bytes. Core Site Health measures serialized strings in PHP, so totals can differ slightly.
-- Multisite is not handled specially. The checks run against the current site only (`--url` picks the site).
-- Thresholds are fixed in this release; there are no flags to change them.
-- The WP-CLI integration ran only in GitHub Actions, never against a local WordPress. See `docs/release-notes.md`.
+- [slowlog-lens](https://github.com/iammehedi1/slowlog-lens): names the plugin behind slow PHP-FPM requests.
+- [fpm-capacity-planner](https://github.com/iammehedi1/fpm-capacity-planner): sizes a PHP-FPM pool from memory and traffic.
+- [nginx-wp-lint](https://github.com/iammehedi1/nginx-wp-lint): WordPress-aware nginx config linter.
+- [cache-blockers](https://github.com/iammehedi1/cache-blockers): explains why a WordPress page is not cached.
 
 ## License
 
-MIT, see `LICENSE`. The Pages site self-hosts IBM Plex Sans and IBM Plex Mono under the SIL Open Font License 1.1.
+MIT. See [LICENSE](LICENSE). Fonts on the Pages site (Barlow, JetBrains Mono) are under the SIL Open Font License.
