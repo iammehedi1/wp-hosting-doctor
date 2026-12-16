@@ -9,7 +9,7 @@ Live sample report, built by CI from three seeded WordPress sites: https://iamme
 Real terminal output from the PHP 8.1 / WordPress 7.2 / MariaDB 11 CI leg (first lines; synthetic `example.test` site):
 
 ```text
-WP Hosting Doctor 0.2.0 (read-only, schema 2.0.0)
+WP Hosting Doctor 0.2.1 (read-only, schema 2.0.0)
 wordpress 7.2  php_cli 8.1.34  database 11.8.10-MariaDB-ubu2404  action_scheduler 4.2.0  wp_cli 3.0.1
 Overall: FAIL (exit 2)   fail 10  warn 5  unavailable 0  ok 2  skipped 0
 

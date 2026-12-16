@@ -4,7 +4,7 @@ namespace HostingDoctor;
 final class Report {
 	/** Bump major on breaking JSON changes, minor on added fields. */
 	public const SCHEMA_VERSION = '2.0.0';
-	public const TOOL_VERSION   = '0.2.0';
+	public const TOOL_VERSION   = '0.2.1';
 
 	/** Nagios plugin convention, so the command drops into existing monitoring. */
 	public const EXIT_CODES = array( Finding::OK => 0, Finding::WARN => 1, Finding::FAIL => 2, Finding::UNAVAILABLE => 3 );
