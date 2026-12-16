@@ -168,10 +168,13 @@ jobs:
           diff "$OUT/checksum-before.txt" "$OUT/checksum-after.txt"
           echo "unchanged" > "$OUT/fixture-unchanged.txt"
       - name: Assert output
-        run: php tests/fixture/assert-output.php "$OUT" | tee "$OUT/assertions.txt"
+        run: |
+          set -o pipefail
+          php tests/fixture/assert-output.php "$OUT" | tee "$OUT/assertions.txt"
       - name: PHP-FPM snapshot - judge the web SAPI, not the CLI
         if: matrix.redis
         run: |
+          set -o pipefail
           # setup-php ships php-fpm with the PHP it installs; only the FastCGI client comes from apt.
           sudo apt-get update -q > /dev/null
           sudo apt-get install -y -q libfcgi-bin > /dev/null
@@ -181,6 +184,7 @@ jobs:
           sock="/run/php/php${{ matrix.php }}-fpm.sock"
           for _ in 1 2 3 4 5 6 7 8 9 10; do [ -S "$sock" ] && break; sleep 1; done
           [ -S "$sock" ] || sock=/run/php/php-fpm.sock
+          sleep 3   # opcache.file_update_protection skips files modified in the last 2 s
           for _ in 1 2 3 4 5; do sudo env SCRIPT_FILENAME=/srv/hd/web-snapshot.php REQUEST_METHOD=GET cgi-fcgi -bind -connect "$sock" > /dev/null; done
           sudo env SCRIPT_FILENAME=/srv/hd/web-snapshot.php REQUEST_METHOD=GET cgi-fcgi -bind -connect "$sock" > "$OUT/web-snapshot.json"
           set +e
