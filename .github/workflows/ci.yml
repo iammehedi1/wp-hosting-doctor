@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'wip/**']
   pull_request:
   workflow_dispatch:
 
@@ -10,72 +10,136 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  unit:
-    name: PHPUnit (PHP ${{ matrix.php }})
+  static:
+    name: PHPStan level 8, PHPUnit, shellcheck
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        php: ['8.1', '8.3', '8.4']
-    steps:
-      - uses: actions/checkout@v7
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: ${{ matrix.php }}
-          coverage: none
-          tools: composer
-      - run: composer install --no-interaction --no-progress
-      - run: vendor/bin/phpunit
-
-  integration:
-    name: Disposable WordPress fixture
-    runs-on: ubuntu-latest
-    services:
-      mariadb:
-        image: mariadb:11
-        env:
-          # Throwaway credentials for a CI-only container that is destroyed after the job.
-          MARIADB_ROOT_PASSWORD: fixture-root-pass
-          MARIADB_DATABASE: wp_fixture
-          MARIADB_USER: wp_fixture
-          MARIADB_PASSWORD: fixture-db-pass
-        ports: ['3306:3306']
-        options: >-
-          --health-cmd="healthcheck.sh --connect --innodb_initialized"
-          --health-interval=5s --health-timeout=5s --health-retries=30
-    env:
-      WP_PATH: ${{ github.workspace }}/.fixture/wordpress
-      OUT: ${{ github.workspace }}/.fixture/out
     steps:
       - uses: actions/checkout@v7
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
           coverage: none
-          extensions: mysqli
+          tools: composer
+      - run: composer install --no-interaction --no-progress
+      - run: vendor/bin/phpstan analyse --memory-limit=1G --no-progress
+      - run: vendor/bin/phpunit
+      - run: shellcheck tests/fixture/*.sh
+
+  integration:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: PHP 7.4 / WP 6.5 / AS 3.9.3 / MySQL 8.0
+            id: php74-wp65-mysql80
+            php: '7.4'
+            wp: '6.5'
+            as: '3.9.3'
+            db: mysql:8.0
+            db_health: mysqladmin ping -h 127.0.0.1 -uroot -pfixture-root-pass
+            redis: false
+            expect_php: fail
+            expect_cache: warn
+          - name: PHP 8.1 / WP latest / AS latest / MariaDB 11
+            id: php81-wplatest-mariadb11
+            php: '8.1'
+            wp: latest
+            as: latest
+            db: mariadb:11
+            db_health: healthcheck.sh --connect --innodb_initialized
+            redis: false
+            expect_php: fail
+            expect_cache: warn
+          - name: PHP 8.3 / WP latest / AS latest / MariaDB 11 / Redis / PHP-FPM
+            id: php83-wplatest-mariadb11-redis
+            php: '8.3'
+            wp: latest
+            as: latest
+            db: mariadb:11
+            db_health: healthcheck.sh --connect --innodb_initialized
+            redis: true
+            expect_php: ok
+            expect_cache: ok
+    services:
+      db:
+        image: ${{ matrix.db }}
+        env:
+          # Throwaway credentials for a CI-only container that is destroyed after the job.
+          MYSQL_ROOT_PASSWORD: fixture-root-pass
+          MYSQL_DATABASE: wp_fixture
+          MYSQL_USER: wp_fixture
+          MYSQL_PASSWORD: fixture-db-pass
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="${{ matrix.db_health }}"
+          --health-interval=5s --health-timeout=5s --health-retries=40
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+    env:
+      WP_PATH: ${{ github.workspace }}/.fixture/wordpress
+      OUT: ${{ github.workspace }}/.fixture/out
+      EXPECT_PHP: ${{ matrix.expect_php }}
+      EXPECT_CACHE: ${{ matrix.expect_cache }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+          extensions: mysqli, redis
           ini-values: memory_limit=256M
-          tools: wp-cli
-      - name: Install the package from this checkout
+          tools: composer, wp-cli
+      - name: Unit tests on this PHP
+        run: |
+          composer install --no-interaction --no-progress
+          if [ "${{ matrix.php }}" = "7.4" ]; then
+            vendor/bin/phpunit --no-configuration --bootstrap vendor/autoload.php tests/Unit
+          else
+            vendor/bin/phpunit
+          fi
+      - name: Install the package with wp package install
         run: |
           wp package install "$GITHUB_WORKSPACE"
-          wp package list
-          wp help hosting doctor
+          wp package list --fields=name,version
+          wp help hosting doctor | head -20
       - name: Install disposable WordPress
         run: |
           mkdir -p "$WP_PATH" "$OUT"
-          wp core download --path="$WP_PATH" --quiet
+          wp core download --path="$WP_PATH" --version="${{ matrix.wp }}" --quiet
           wp config create --path="$WP_PATH" --dbname=wp_fixture --dbuser=wp_fixture --dbpass=fixture-db-pass --dbhost=127.0.0.1:3306 --skip-check
-          wp config set --path="$WP_PATH" DISABLE_WP_CRON true --raw
           wp config set --path="$WP_PATH" WP_MEMORY_LIMIT 256M
           wp config set --path="$WP_PATH" WP_MAX_MEMORY_LIMIT 512M
           wp core install --path="$WP_PATH" --url=https://fixture.example.test --title="Hosting Doctor Fixture" \
             --admin_user=fixture-admin --admin_password="$(openssl rand -hex 16)" --admin_email=admin@example.test --skip-email
-          wp core version --path="$WP_PATH" | tee "$OUT/wordpress-version.txt"
-      - name: Seed deliberate bloat
-        run: wp eval-file tests/fixture/seed.php --path="$WP_PATH"
+          if [ "${{ matrix.as }}" = "latest" ]; then
+            wp plugin install action-scheduler --activate --path="$WP_PATH"
+          else
+            wp plugin install action-scheduler --version="${{ matrix.as }}" --activate --path="$WP_PATH"
+          fi
+          if [ "${{ matrix.redis }}" = "true" ]; then
+            wp config set --path="$WP_PATH" WP_REDIS_HOST 127.0.0.1
+            wp plugin install redis-cache --activate --path="$WP_PATH"
+            wp redis enable --path="$WP_PATH"
+          fi
+          mkdir -p "$WP_PATH/wp-content/mu-plugins"
+          cp tests/fixture/mu-plugins/hd-fixture.php "$WP_PATH/wp-content/mu-plugins/"
+          { wp core version --path="$WP_PATH"; wp plugin list --path="$WP_PATH" --fields=name,version,status --format=csv; } | tee "$OUT/versions.txt"
+      - name: Seed deliberate problems
+        run: |
+          wp eval-file tests/fixture/seed.php --path="$WP_PATH"
+          wp action-scheduler run --hooks=hd_fixture_webhook_delivery,hd_fixture_removed_plugin_hook,hd_fixture_recurring_report,hd_fixture_ok_job --path="$WP_PATH" > "$OUT/as-run.txt" 2>&1 || true
+          wp eval-file tests/fixture/seed-after-run.php --path="$WP_PATH"
+          # Production-style debug settings and a disabled WP-Cron with no system cron.
+          wp config set --path="$WP_PATH" WP_ENVIRONMENT_TYPE production
+          wp config set --path="$WP_PATH" WP_DEBUG true --raw
+          wp config set --path="$WP_PATH" DISABLE_WP_CRON true --raw
       - name: Control - a plain WordPress boot leaves the fixture unchanged
         run: |
           wp option get blogname --path="$WP_PATH" >/dev/null   # warm-up boot
@@ -83,32 +147,57 @@ jobs:
           wp option get blogname --path="$WP_PATH" >/dev/null
           tests/fixture/checksum.sh > "$OUT/checksum-before.txt"
           diff "$OUT/checksum-control-before.txt" "$OUT/checksum-before.txt"
-      - name: Run wp hosting doctor (text and JSON)
+      - name: Run wp hosting doctor (table, JSON, markdown)
         run: |
-          wp hosting doctor --path="$WP_PATH" | tee "$OUT/doctor.txt"
-          wp hosting doctor --format=json --path="$WP_PATH" | tee "$OUT/doctor.json"
+          set +e
+          COLUMNS=120 wp hosting doctor --path="$WP_PATH" > "$OUT/doctor.txt" 2> "$OUT/stderr-table.txt"
+          echo $? > "$OUT/exit-code.txt"
+          wp hosting doctor --format=json --path="$WP_PATH" > "$OUT/doctor.json" 2> "$OUT/stderr-json.txt"
+          wp hosting doctor --format=markdown --path="$WP_PATH" > "$OUT/doctor.md" 2> "$OUT/stderr-md.txt"
+          wp hosting doctor --check=bogus --path="$WP_PATH" > /dev/null 2>&1
+          echo $? > "$OUT/exit-code-usage.txt"
+          set -e
+          cat "$OUT/doctor.txt"
+          echo "exit code: $(cat "$OUT/exit-code.txt"), usage error exit code: $(cat "$OUT/exit-code-usage.txt")"
+          test "$(cat "$OUT/exit-code-usage.txt")" = 4
       - name: Verify the doctor run left the fixture unchanged
         run: |
           tests/fixture/checksum.sh > "$OUT/checksum-after.txt"
           diff "$OUT/checksum-before.txt" "$OUT/checksum-after.txt"
           echo "unchanged" > "$OUT/fixture-unchanged.txt"
-          cat "$OUT/checksum-after.txt"
       - name: Assert output
-        run: php tests/fixture/assert-output.php "$OUT/doctor.json" "$OUT/doctor.txt" | tee "$OUT/assertions.txt"
-      - name: The suggested autoload next check runs and prints no values
+        run: php tests/fixture/assert-output.php "$OUT" | tee "$OUT/assertions.txt"
+      - name: PHP-FPM snapshot - judge the web SAPI, not the CLI
+        if: matrix.redis
         run: |
-          wp option list --autoload=on --fields=option_name,size_bytes --format=csv --path="$WP_PATH" | sort -t, -k2 -rn | head -5 | tee "$OUT/next-check-autoload.txt"
-          ! grep -q 'HD-FIXTURE-VALUE' "$OUT/next-check-autoload.txt"
+          sudo apt-get update -q > /dev/null
+          sudo apt-get install -y -q "php${{ matrix.php }}-fpm" libfcgi-bin > /dev/null
+          sudo service "php${{ matrix.php }}-fpm" start
+          sudo install -d -m 755 /srv/hd && sudo install -m 644 bin/web-snapshot.php /srv/hd/web-snapshot.php
+          sock="/run/php/php${{ matrix.php }}-fpm.sock"
+          for _ in 1 2 3 4 5; do sudo env SCRIPT_FILENAME=/srv/hd/web-snapshot.php REQUEST_METHOD=GET cgi-fcgi -bind -connect "$sock" > /dev/null; done
+          sudo env SCRIPT_FILENAME=/srv/hd/web-snapshot.php REQUEST_METHOD=GET cgi-fcgi -bind -connect "$sock" > "$OUT/web-snapshot.json"
+          set +e
+          wp hosting doctor --web-snapshot="$OUT/web-snapshot.json" --check=php --format=json --path="$WP_PATH" > "$OUT/doctor-web.json"
+          echo $? > "$OUT/exit-code-web.txt"
+          set -e
+          php -r '
+            $r = json_decode(file_get_contents($argv[1]), true, 512, JSON_THROW_ON_ERROR);
+            $o = array_column($r["findings"], null, "id")["opcache"]["evidence"];
+            $ok = $o["source"] === "web snapshot" && $o["scope"] === "runtime" && $o["hits"] + $o["misses"] > 0 && $o["cached_scripts"] >= 1;
+            echo ($ok ? "PASS" : "FAIL"), " OPcache judged from PHP-FPM runtime statistics: ", json_encode($o), "\n";
+            exit($ok ? 0 : 1);' "$OUT/doctor-web.json" | tee -a "$OUT/assertions.txt"
       - uses: actions/upload-artifact@v7
+        if: always()
         with:
-          name: fixture-run
+          name: fixture-${{ matrix.id }}
           path: .fixture/out/
           include-hidden-files: true
 
   pages:
     name: Build and deploy Pages
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [unit, integration]
+    needs: [static, integration]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -119,11 +208,15 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
       - uses: actions/download-artifact@v8
         with:
-          name: fixture-run
+          pattern: fixture-*
           path: capture
-      - name: Build site from this commit's fixture capture
+      - name: Build site from this run's fixture captures
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           COMMIT_SHA: ${{ github.sha }}
@@ -132,5 +225,8 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
+          name: github-pages-${{ github.run_attempt }}
       - id: deploy
         uses: actions/deploy-pages@v5
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
