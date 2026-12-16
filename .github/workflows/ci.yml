@@ -106,6 +106,8 @@ jobs:
           fi
       - name: Install the package with wp package install
         run: |
+          # A path install requires dev-main|master|trunk; branch and PR checkouts report another name.
+          git switch -C main
           wp package install "$GITHUB_WORKSPACE"
           wp package list --fields=name,version
           wp help hosting doctor | head -20
